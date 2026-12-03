@@ -28,16 +28,49 @@ backup zips from the Jasper storage folder for their origin, for example with
 `sftp` or `rclone sync`. Access is read-only: uploads, deletes and renames are
 rejected.
 
-Mount the Jasper storage volume on `/var/lib/jasper`. Jasper stores each origin
-in `/var/lib/jasper/<origin>`, including the leading `@`, and uses
-`/var/lib/jasper/default` for the default origin. If the folder for a user's
+Each user is chrooted into `/opt/chrooted-sftp/<user>`, and their origin's
+storage folder is made available read-only on `/storage`. The SFTP session
+starts in that folder. `<user>` is the Linux user name: the key comment tag
+with `+`/`_` removed, prefixed with `<origin>_` when the comment has an origin
+(for example `admin@backup` becomes `backup_admin`). Users with storage access
+can still open their API tunnel. Other users keep port forwarding only and
+cannot open an SFTP session.
+
+### Mounting storage directly (recommended)
+
+Mount the origin's storage folder straight onto
+`/opt/chrooted-sftp/<user>/storage`. This needs no extra capabilities and keeps
+AppArmor enabled. Jasper stores each origin in `/var/lib/jasper/<origin>`,
+including the leading `@`, and uses `default` for the default origin. In
+Kubernetes:
+
+```yaml
+containers:
+  - name: jasper-ssh
+    image: ghcr.io/cjmalloy/jasper-ssh
+    env:
+      - name: STORAGE_ACCESS
+        value: admin@backup
+    volumeMounts:
+      - name: jasper-storage
+        mountPath: /opt/chrooted-sftp/backup_admin/storage
+        subPath: "@backup"
+        readOnly: true
+volumes:
+  - name: jasper-storage
+    persistentVolumeClaim:
+      claimName: jasper-storage
+```
+
+The volume must be mountable by both Jasper and jasper-ssh (for example
+`ReadWriteMany`). In Docker Compose, mount a host folder or volume on the same
+path with `:ro`.
+
+### Bind mounting from `/var/lib/jasper`
+
+Alternatively, mount the Jasper storage volume on `/var/lib/jasper` and the
+origin folder is bind-mounted into the chroot. If the folder for a user's
 origin does not exist, a warning is logged and that user gets no storage access.
-
-Each user is chrooted into `/opt/chrooted-sftp/<user>`, and the storage folder is
-bind-mounted read-only on `/storage`. The SFTP session starts in that folder.
-Users with storage access can still open their API tunnel. Other users keep
-port forwarding only and cannot open an SFTP session.
-
 Bind mounting requires `--cap-add SYS_ADMIN`, and on hosts with AppArmor
 `--security-opt apparmor=unconfined`. Without them a warning is logged and
 storage access is skipped. In Docker Compose:

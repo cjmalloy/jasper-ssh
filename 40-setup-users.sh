@@ -25,13 +25,16 @@ echo "$sshdConfig" > "$sshd_config"
 # Convert the list into a space-separated list
 STORAGE_ACCESS=$(echo $STORAGE_ACCESS | tr ',' ' ')
 
-# Chroot a user into a read-only bind mount of their origin's Jasper storage
-# folder. Jasper stores files in /var/lib/jasper/<origin>, keeping the '@'.
+# Chroot a user into a read-only view of their origin's Jasper storage folder.
+# Jasper stores files in /var/lib/jasper/<origin>, keeping the '@'. If a volume
+# is already mounted on /opt/chrooted-sftp/<user>/storage it is used as is, which
+# needs no extra privileges. Otherwise the origin folder is bind mounted there.
 setup_storage_access() {
     local user="$1"
     local origin="$2"
     local source="/var/lib/jasper/$origin"
     local user_chroot="/opt/chrooted-sftp/$user"
+    local premounted=""
 
     case "$origin" in
         */*|.|..)
@@ -39,7 +42,10 @@ setup_storage_access() {
             return
             ;;
     esac
-    if [ ! -d "$source" ]; then
+    if mountpoint -q "$user_chroot/storage"; then
+        premounted=true
+        source="$user_chroot/storage"
+    elif [ ! -d "$source" ]; then
         echo "Warning: $source does not exist; skipping storage access for $user." >&2
         return
     fi
@@ -53,13 +59,15 @@ setup_storage_access() {
     printf '127.0.0.1\tlocalhost\n::1\tlocalhost\n' > "$user_chroot/etc/hosts"
     chmod 644 "$user_chroot/etc/hosts"
 
-    if ! mountpoint -q "$user_chroot/storage"; then
+    if [ -z "$premounted" ]; then
         if ! mount --bind "$source" "$user_chroot/storage"; then
             echo "Warning: could not bind mount $source for $user; skipping storage access." >&2
             rm -f "$user_chroot/etc/hosts"
             rmdir "$user_chroot/storage" "$user_chroot/etc" "$user_chroot" 2>/dev/null
             return
         fi
+        # Lets the restart cleanup unmount only what this script mounted
+        touch "/opt/chrooted-sftp/$user.bind"
         mount -o remount,bind,ro "$user_chroot/storage" ||
             echo "Warning: could not remount $user_chroot/storage read-only; relying on internal-sftp -R." >&2
     fi

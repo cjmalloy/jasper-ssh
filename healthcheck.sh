@@ -20,10 +20,13 @@ remove_configured_users() {
         log_message "Removing configuration for $user before restart."
         rm -f "/etc/nginx/conf.d/$user.conf"
         # Never delete recursively here: the chroot contains a bind mount of storage
-        if mountpoint -q "/opt/chrooted-sftp/$user/storage"; then
+        # Volumes mounted by the container runtime are left alone
+        if [ -e "/opt/chrooted-sftp/$user.bind" ] &&
+            mountpoint -q "/opt/chrooted-sftp/$user/storage"; then
             umount -l "/opt/chrooted-sftp/$user/storage" ||
                 echo "Could not unmount storage for $user." >&2
         fi
+        rm -f "/opt/chrooted-sftp/$user.bind"
         rm -f "/opt/chrooted-sftp/$user/etc/hosts"
         rmdir "/opt/chrooted-sftp/$user/storage" "/opt/chrooted-sftp/$user/etc" \
             "/opt/chrooted-sftp/$user" 2>/dev/null

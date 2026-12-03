@@ -43,6 +43,7 @@ services:
       CONFIG_CHANGE_MODE: drain
       LOCAL_ORIGIN: "@test-origin"
       NAMESPACE: test
+      STORAGE_ACCESS: bob@test-origin
       READ_ACCESS: test-read
       TAG_READ_ACCESS: test-tag-read
       TAG_WRITE_ACCESS: test-tag-write
@@ -56,6 +57,8 @@ services:
       - ssh-config:/var/run/secrets/kubernetes.io/serviceaccount:ro
       - test-state:/test-state
       - ./tests/mock-kubernetes-curl.sh:/usr/local/bin/curl:ro
+      # Mounting storage directly into the chroot needs no extra privileges.
+      - storage:/opt/chrooted-sftp/bob/storage:ro
     depends_on:
       keygen:
         condition: service_healthy
