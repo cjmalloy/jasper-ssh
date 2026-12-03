@@ -70,11 +70,6 @@ services:
   target-server-restart:
     build: .
     restart: unless-stopped
-    # Bind mounting the storage volume into the SFTP chroot requires mount access.
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - apparmor:unconfined
     environment:
       LOCAL_ORIGIN: "@test-origin"
       STORAGE_ACCESS: bob@test-origin

@@ -147,43 +147,47 @@ assert_header "$websocket_response" Upgrade websocket
 pass "WebSocket upgrade headers pass through the proxy"
 
 assert_storage_access() {
-    local download=/tmp/backup.zip
-    local output
+    local download=/tmp/storage-download
+    local alice_restart_pid
+    local status
 
-    rm -f "$download"
-    sftp "${ssh_options[@]}" -i "$key_dir/bob" -b - bob@target-server-restart \
-        <<< "get backup.zip $download" >/dev/null 2>&1 ||
-        fail "Bob could not download from storage over SFTP"
-    cmp -s "$download" /workspace/storage/backup.zip ||
-        fail "The SFTP download did not match the storage file"
-    output=$(sftp "${ssh_options[@]}" -i "$key_dir/bob" -b - \
-        bob@target-server-restart <<< "put $download uploaded.zip" 2>&1) &&
-        fail "Bob could upload to read-only storage over SFTP"
-    [ ! -e /workspace/storage/uploaded.zip ] ||
-        fail "An SFTP upload was written to storage"
-    printf '%s\n' "$output" | grep -Fq "Permission denied" ||
-        fail "The SFTP upload failed for an unexpected reason: $output"
-    sftp "${ssh_options[@]}" -i "$key_dir/bob" -b - bob@target-server-restart \
-        <<< "ls -1" 2>/dev/null | grep -Fqx "backup.zip" ||
-        fail "Bob could not list storage over SFTP"
-    sftp "${ssh_options[@]}" -i "$key_dir/bob" -b - bob@target-server-restart \
-        <<< "rm backup.zip" >/dev/null 2>&1 &&
-        fail "Bob could delete from read-only storage over SFTP"
-    [ -e /workspace/storage/backup.zip ] ||
-        fail "An SFTP delete removed a file from storage"
-    sftp "${ssh_options[@]}" -i "$key_dir/bob" -b - bob@target-server-restart \
-        <<< "mkdir created" >/dev/null 2>&1 &&
-        fail "Bob could create a directory in read-only storage over SFTP"
-    [ ! -e /workspace/storage/created ] ||
-        fail "An SFTP mkdir was written to storage"
-    sftp "${ssh_options[@]}" -i "$key_dir/alice" -b - \
-        alice@target-server-restart <<< "ls" >/dev/null 2>&1 &&
-        fail "Alice could connect over SFTP without storage access"
+    rm -rf "$download"
+    rclone copy --http-url http://localhost:19102/storage/ :http: "$download" ||
+        fail "Bob could not copy storage with rclone over HTTP"
+    cmp -s "$download/backup.zip" /workspace/storage/backup.zip ||
+        fail "The rclone download did not match the storage file"
+    curl --fail --silent --max-time 2 http://localhost:19102/storage/ |
+        grep -Fq 'href="backup.zip"' ||
+        fail "Bob could not list storage over HTTP"
+    for method in PUT DELETE POST MKCOL; do
+        status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --max-time 2 -X "$method" --data x \
+            http://localhost:19102/storage/backup.zip)
+        [ "$status" = 403 ] ||
+            fail "Storage accepted $method with status $status"
+    done
+    [ "$(cat /workspace/storage/backup.zip)" = backup ] ||
+        fail "A write request changed a storage file"
+    status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+        --max-time 2 --path-as-is http://localhost:19102/storage/../../../etc/passwd)
+    [ "$status" != 200 ] || fail "Storage served a file outside the storage folder"
+
+    ssh "${ssh_options[@]}" -i "$key_dir/alice" -N \
+        -L 19101:localhost:38022 alice@target-server-restart &
+    alice_restart_pid=$!
+    sleep 1
+    if curl --silent --max-time 2 http://localhost:19101/storage/backup.zip |
+        grep -Fqx backup; then
+        kill "$alice_restart_pid" 2>/dev/null || true
+        fail "Alice could download storage without storage access"
+    fi
+    kill "$alice_restart_pid" 2>/dev/null || true
+    wait "$alice_restart_pid" 2>/dev/null || true
     return 0
 }
 
 assert_storage_access
-pass "Users in STORAGE_ACCESS can only download storage files over SFTP"
+pass "Users in STORAGE_ACCESS can only download storage files over HTTP"
 
 info "Reordering authorized keys"
 awk '{ keys[NR] = $0 } END { for (line = NR; line > 0; line--) print keys[line] }' \
