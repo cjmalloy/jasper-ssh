@@ -129,7 +129,7 @@ bash tests/test_shutdown_api_requirement.sh
 - Dependabot updates Docker base images, GitHub Actions, and Go modules. The
   `k8s.io/*` modules are grouped. When updating a base image tag in
   `Dockerfile` or `tests/Dockerfile`, rerun the integration suite.
-- `label.yml` labels PRs for the release notes categories in `.github/release.yml`. **Start bug fix PR titles with "Fix"** (e.g. `Fix sidebar overflow on Safari`) so they get `bug`. Any other title gets `enhancement`, except `Release …` titles, which stay unlabeled. A leading `[WIP]` is ignored. Changing the title relabels the PR, and a PR still unlabeled at merge is labeled then.
+- `label.yml` labels PRs for the release notes categories in `.github/release.yml`. **Start bug fix PR titles with "Fix"** (e.g. `Fix sidebar overflow on Safari`) so they get `bug`. Any other title gets `enhancement`, except `Release …` titles, which stay unlabeled. A leading `[WIP]` is ignored. Changing the title relabels the PR. PRs from forks (and any PR still unlabeled at merge) are labeled when they merge, because `pull_request` runs from forks get a read-only token.
 
 ## Before finishing a change
 
