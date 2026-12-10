@@ -14,7 +14,7 @@ Create an SSH authenticated [jasper](https://github.com/cjmalloy/jasper) proxy
 | `WRITE_ACCESS`       | Sets `Write-Access` header. Requires upstream server to have `JASPER_ALLOW_AUTH_HEADERS` set.                                                                                                                  |                          |
 | `TAG_READ_ACCESS`    | Sets `Tag-Read-Access` header. Requires upstream server to have `JASPER_ALLOW_AUTH_HEADERS` set.                                                                                                               |                          |
 | `TAG_WRITE_ACCESS`   | Sets `Tag-Write-Access` header. Requires upstream server to have `JASPER_ALLOW_AUTH_HEADERS` set.                                                                                                              |                          |
-| `STORAGE_ACCESS`     | Comma separated list of `tag@origin` users granted read-only SFTP access to their origin's Jasper storage folder. See [Storage access](#storage-access).                                                       |                          |
+| `STORAGE_ACCESS`     | Comma separated list of `tag@origin` users granted read-only HTTP access to their origin's Jasper storage folder. See [Storage access](#storage-access).                                                       |                          |
 | `SSHD_LOG_LEVEL`     | Sets the LogLevel in sshd_config.                                                                                                                                                                              | INFO                     |
 | `CONFIG_CHANGE_MODE` | Handles a semantic `/config/authorized_keys` change: `restart` exits immediately; `drain` remains healthy for a Deployment rollout and requires Kubernetes API access.                                           | `restart`                |
 | `AUTHORIZED_KEYS_CONFIGMAP_NAME` | ConfigMap fetched from the Kubernetes API while draining. Required when `CONFIG_CHANGE_MODE=drain`.                                                                                                 |                          |
@@ -24,43 +24,35 @@ Create an SSH authenticated [jasper](https://github.com/cjmalloy/jasper) proxy
 
 Users listed in `STORAGE_ACCESS` (for example `admin@backup`, or `admin` plus
 `LOCAL_ORIGIN` when the key comment has no origin) can download files such as
-backup zips from the Jasper storage folder for their origin, for example with
-`sftp` or `rclone sync`. Access is read-only: uploads, deletes and renames are
-rejected.
+backup zips from the Jasper storage folder for their origin. The folder is
+served as a read-only file listing on `/storage/` of the user's own tunnel
+port, so only that user can reach it. Only `GET` and `HEAD` are allowed. Other
+users' `/storage/` requests are proxied to Jasper as usual.
 
-Mount the Jasper storage volume on `/var/lib/jasper`. Jasper stores each origin
-in `/var/lib/jasper/<origin>`, including the leading `@`, and uses
-`/var/lib/jasper/default` for the default origin. If the folder for a user's
-origin does not exist, a warning is logged and that user gets no storage access.
-
-Each user is chrooted into `/opt/chrooted-sftp/<user>`, and the storage folder is
-bind-mounted read-only on `/storage`. The SFTP session starts in that folder.
-Users with storage access can still open their API tunnel. Other users keep
-port forwarding only and cannot open an SFTP session.
-
-Bind mounting requires `--cap-add SYS_ADMIN`, and on hosts with AppArmor
-`--security-opt apparmor=unconfined`. Without them a warning is logged and
-storage access is skipped. In Docker Compose:
+Mount the Jasper storage volume on `/var/lib/jasper`, read-only if you like.
+Jasper stores each origin in `/var/lib/jasper/<origin>`, including the leading
+`@`, and uses `/var/lib/jasper/default` for the default origin. If the folder
+for a user's origin does not exist, a warning is logged and that user gets no
+storage access. Files must be readable by the `nginx` user. No extra
+capabilities are needed.
 
 ```yaml
 services:
   jasper-ssh:
     image: ghcr.io/cjmalloy/jasper-ssh
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - apparmor:unconfined
     environment:
       STORAGE_ACCESS: admin@backup
     volumes:
-      - jasper-storage:/var/lib/jasper
+      - jasper-storage:/var/lib/jasper:ro
 ```
 
-Download files with:
+Open the tunnel, then copy everything you don't already have with
+[rclone](https://rclone.org/http/). `rclone copy` never deletes local files, and
+re-downloads files whose size or modification time changed:
 
 ```bash
-sftp -P 22 <user>@host            # files are in /storage
-rclone sync :sftp,host=HOST,port=22,user=USER,key_file=~/.ssh/id_ed25519:/storage ./backup
+ssh -N -L 8081:localhost:<port> <user>@host &
+rclone copy --http-url http://localhost:8081/storage/ :http: ./storage
 ```
 
 ## Authorized-key changes
